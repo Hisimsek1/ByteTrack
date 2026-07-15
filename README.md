@@ -1,162 +1,157 @@
-# YOLOv11 Hailo Tracker
+# UAV Lock Tracker
 
-YOLOv11-Hailo-Tracker is a comprehensive real-time object detection, tracking, and speed estimation system optimized for Hailo AI accelerators. This project enables efficient detection of objects (with focus on persons and vehicles) with simultaneous tracking and speed calculation capabilities.
+YOLOv8s + ByteTrack algoritması ile gerçek zamanlı hedef tespiti ve 4 saniyelik kilit sayacı.  
+GPU'lu PC, GPU'suz PC ve Raspberry Pi 5 + Hailo AI Kit üzerinde çalışır.
 
-## ✨ Features
+---
 
-- **Real-time Object Detection**: Using optimized YOLOv11 models for fast inference
-- **Multi-Object Tracking**: BYTE (ByteTrack) tracking algorithm for consistent object identification across frames
-- **Speed Estimation**: Advanced speed calculation for tracked objects using pixel-to-real-world distance conversion
-- **Flexible Input Support**: Images, videos, and camera streams
-- **Configurable Labels**: Support for detecting specific object classes (default: person, car)
+## Nasıl Çalışır
 
-## 🛠️ Requirements
+- YOLOv8s modeli her frame'de hedefi tespit eder
+- ByteTrack algoritması Kalman filtresi ile hedefi takip eder — model 1-2 frame hedefi kaçırsa bile aynı ID korunur, kilit sayacı sıfırlanmaz
+- Hedef 4 saniye boyunca kesintisiz takip edilince **KİLİTLENDİ** yazısı çıkar ve kutu kırmızıya döner
 
-### Hardware
-|                                                reComputer AI R2130                                              |
-| :----------------------------------------------------------------------------------------------------------------: |
-| ![Raspberry Pi AI Kit](https://media-cdn.seeedstudio.com/media/catalog/product/cache/bb49d3ec4ee05b6f018e93f896b8a25d/1/_/1_24_1.jpg) |
-| [**Purchase Now**](https://www.seeedstudio.com/reComputer-AI-R2130-12-p-6368.html?utm_source=PiAICourse&utm_medium=github&utm_campaign=Course) |
+---
 
-|                                                reComputer AI Industrial R2135                                             |
-| :----------------------------------------------------------------------------------------------------------------: |
-| ![Raspberry Pi AI Kit](https://media-cdn.seeedstudio.com/media/catalog/product/cache/bb49d3ec4ee05b6f018e93f896b8a25d/i/m/image-_r235.jpeg) |
-| [**Purchase Now**](https://www.seeedstudio.com/reComputer-AI-Industrial-R2135-12-p-6432.html?utm_source=PiAICourse&utm_medium=github&utm_campaign=Course) |
+## PC'de Çalıştırma
 
-|                                                reComputer Industrial R2045-12                                             |
-| :----------------------------------------------------------------------------------------------------------------: |
-| ![Raspberry Pi AI Kit](https://media-cdn.seeedstudio.com/media/catalog/product/cache/bb49d3ec4ee05b6f018e93f896b8a25d/1/-/1-recomputer-industrail-r2000_1.jpg) |
-| [**Purchase Now**](https://www.seeedstudio.com/reComputer-Industrial-R2045-12-p-6544.html?utm_source=PiAICourse&utm_medium=github&utm_campaign=Course) |
+### Gereksinimler
+- Python 3.8+
+- GPU varsa otomatik kullanılır, gerekmez
 
-
-|                                                reComputer Industrial R2045-12                                             |
-| :----------------------------------------------------------------------------------------------------------------: |
-| ![Raspberry Pi AI Kit](https://media-cdn.seeedstudio.com/media/catalog/product/cache/bb49d3ec4ee05b6f018e93f896b8a25d/i/m/image_6.jpg) |
-| [**Purchase Now**](https://www.seeedstudio.com/reComputer-Industrial-R2135-12-p-6547.html?utm_source=PiAICourse&utm_medium=github&utm_campaign=Course) |
-
-
-- Camera or video input (for streaming applications)
-
-### Software
-- **Python**: 3.8 or higher
-- **HailoRT**: Version 4.23.0
-- **Dependencies**: Listed in `requirements.txt`
-
-### System Dependencies
-- Linux operating system (tested on Ubuntu)
-- OpenCV-compatible camera drivers (for camera input)
-- Graphics acceleration (for visualization)
-
-## 📦 Installation
-
-### Prerequisites
-1. Install Hailo PCIe driver and PyHailoRT from the [Hailo website](https://hailo.ai/developer-zone/)
-2. Ensure your system has a compatible Hailo accelerator installed
-
-### Option 1: Local Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Seeed-Projects/YOLOv11-Hailo-Tracker.git
-   cd YOLOv11-Hailo-Tracker
-   ```
-
-2. Create a virtual environment (recommended):
-   ```bash
-   python -m venv venv --system-site-packages
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-
-3. Install Python dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. Run the project
-
-  ```bash
-  python run_api.py
-  ```
-5. Access `localhost:8000` to reach the frontend and configure settings.
-
-![alt text](./img/image.png)
-
-### Option 2: Docker Deployment
-
-#### Build and Run with Docker
+### Kurulum
 
 ```bash
-# Build the Docker image with Hailo support
-docker build --build-arg HAILO_VERSION=4.23.0 -t yolov11-hailo-tracker .
-
-# Run the container
-docker run -it --rm   -p 8000:8000   --privileged   --device /dev/hailo0:/dev/hailo0   -v /dev:/dev   yolov11-hailo-tracker
+pip install -r requirements.txt
 ```
 
-#### Using Pre-built Images
-
-Pre-built Docker images with Hailo support are available as GitHub Releases and on GitHub Container Registry:
+### Çalıştırma
 
 ```bash
-# Pull from GitHub Container Registry
-docker pull ghcr.io/seeed-projects/yolov11-hailo-tracker-hailo:latest
-
-# Run the container
-docker run -it --rm   -p 8000:8000   --privileged   --device /dev/hailo0:/dev/hailo0   -v /dev:/dev   ghcr.io/seeed-projects/yolov11-hailo-tracker-hailo:latest
+python main.py
 ```
 
-#### Build and Deploy with Docker Compose
+Varsayılan olarak `videos/video.mp4` videosunu ve `src/models/best.pt` modelini kullanır.
 
-Create a `docker-compose.yml` file:
-
-```yaml
-services:
-  yolov11-hailo-tracker:
-    image: ghcr.io/seeed-projects/yolov11-hailo-tracker-hailo:latest
-    container_name: yolov11-hailo-tracker
-    privileged: true 
-    ports:
-      - "8000:8000"
-    devices:
-      - "/dev/hailo0:/dev/hailo0"
-      - "/dev/video0:/dev/video0" 
-    environment:
-      - PYTHONUNBUFFERED=1
-    command: python3 run_api.py
-    restart: unless-stopped
-```
-
-Then run:
+### Seçenekler
 
 ```bash
-docker-compose up -d
+# Farklı video veya model
+python main.py --video baska_video.mp4 --model baska_model.pt
+
+# GPU yoksa ve video atlıyorsa (her 3 frame'de 1 tespit)
+python main.py --skip 3
+
+# Kamera ile
+python main.py --camera 0
+
+# Çıkışı video olarak kaydet
+python main.py --save
+
+# Güven eşiği ve kilit süresi ayarla
+python main.py --conf 0.4 --lock 4.0
 ```
 
+### Tuşlar
 
-## 🤝 Contributing
+| Tuş | Fonksiyon |
+|---|---|
+| `Q` | Çıkış |
+| `P` | Durdur / Devam et |
+| `S` | O anki kareyi kaydet |
+| X butonu | Pencereyi kapat |
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+---
 
-## 📄 License
+## Raspberry Pi 5 + Hailo AI Kit'te Çalıştırma
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+### Gereksinimler
+- Raspberry Pi 5
+- Hailo AI Kit (M.2 veya HAT+)
+- HailoRT 4.23.0+
+- Python 3.8+
 
-## 🙏 Acknowledgments
+### Adım 1 — Modeli .hef Formatına Dönüştür
 
-- YOLOv11 object detection models
-- BYTE (ByteTrack) multi-object tracking algorithm
-- Hailo Technologies for AI acceleration
-- OpenCV for computer vision operations
+Hailo AI Kit `.pt` modelini değil `.hef` modelini çalıştırır. Dönüşüm için Hailo Model Zoo kullanılır:
 
-## 💞 Top contributors:
+```bash
+# Hailo Model Zoo kurulumu (PC'de yapılır)
+pip install hailo-model-zoo
 
-<a href="https://github.com/Seeed-Projects/YOLOv11-Hailo-Tracker/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Seeed-Projects/YOLOv11-Hailo-Tracker" alt="contrib.rocks image" />
-</a>
+# YOLOv8s modelini dönüştür
+hailomz compile yolov8s --ckpt src/models/best.pt --hw-arch hailo8l
+```
 
-## 🌟 Star History
+Çıkan `best.hef` dosyasını `src/models/` klasörüne koy.
 
-![Star History Chart](https://api.star-history.com/svg?repos=Seeed-Projects/YOLOv11-Hailo-Tracker&type=Date)
+### Adım 2 — Raspberry Pi'ye Kopyala
+
+Klasörün tamamını Raspberry Pi'ye kopyala:
+
+```bash
+scp -r YOLOv11-Hailo-Tracker pi@raspberrypi.local:/home/pi/
+```
+
+### Adım 3 — Bağımlılıkları Kur
+
+```bash
+pip install -r requirements.txt
+# HailoRT Python paketi Hailo'nun sitesinden ayrıca kurulur
+```
+
+### Adım 4 — Çalıştır
+
+Hazır video ile:
+```bash
+python main.py --video videos/video.mp4 --model src/models/best.hef
+```
+
+Raspberry Pi kamerası ile:
+```bash
+python main.py --camera 0 --model src/models/best.hef
+```
+
+---
+
+## Klasör Yapısı
+
+```
+YOLOv11-Hailo-Tracker/
+├── main.py                  ← ana çalıştırma dosyası
+├── requirements.txt
+├── src/
+│   ├── config/
+│   │   └── config.json      ← tracker ve kilit parametreleri
+│   ├── models/
+│   │   └── best.pt          ← YOLOv8s modeli
+│   └── tracker/
+│       ├── byte_tracker.py
+│       ├── kalman_filter.py
+│       ├── matching.py
+│       └── basetrack.py
+└── videos/
+    └── video.mp4
+```
+
+---
+
+## Parametreler (config.json)
+
+```json
+{
+  "tracker": {
+    "track_thresh": 0.4,      // bu eşiğin altındaki tespitler takibe alınmaz
+    "track_buffer": 60,       // kaç frame kayıp kabul edilir (60 = 2 saniye @ 30fps)
+    "match_thresh": 0.8       // track eşleştirme eşiği
+  },
+  "detection": {
+    "conf_threshold": 0.35,   // YOLO güven eşiği
+    "iou_threshold": 0.45
+  },
+  "lock": {
+    "duration_seconds": 4.0,  // kilit için gereken süre
+    "grace_period_seconds": 2.0  // bu süre kaybolursa sayaç sıfırlanır
+  }
+}
+```

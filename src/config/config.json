@@ -1,14 +1,16 @@
 {
-  "visualization_params": {
-    "score_thres": 0.5,
-    "max_boxes_to_draw": 500,
-    "tracker": {
-      "track_thresh": 0.1,
-      "track_buffer": 30,
-      "match_thresh": 0.9,
-      "aspect_ratio_thresh": 2.0,
-      "min_box_area": 500,
-      "mot20": false
-    }
+  "tracker": {
+    "track_thresh": 0.4,
+    "track_buffer": 60,
+    "match_thresh": 0.8,
+    "mot20": false
+  },
+  "detection": {
+    "conf_threshold": 0.35,
+    "iou_threshold": 0.45
+  },
+  "lock": {
+    "duration_seconds": 4.0,
+    "grace_period_seconds": 2.0
   }
 }
