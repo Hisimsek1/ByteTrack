@@ -39,9 +39,16 @@ from hailo_apps.hailo_app_python.apps.detection_simple.detection_pipeline_simple
 sys.path.insert(0, '/home/poyraz/ByteTrack/src')
 from tracker.byte_tracker import BYTETracker
 
-GREEN  = (0, 255, 0)    # Hailo model kutusu
+GREEN  = (0, 255, 0)    # Hailo model kutusu (yesil)
 NAVY   = (128, 0, 0)    # ByteTrack kutusu (lacivert, BGR)
 LOCKED = (0, 0, 255)    # Kilitlendi (kirmizi)
+
+
+class SingleWindowDetectionApp(GStreamerDetectionApp):
+    """GStreamer penceresini kapatir; sadece bizim cv2 penceremiz acilir."""
+    def get_pipeline_string(self):
+        s = super().get_pipeline_string()
+        return s.replace("autovideosink", "fakesink")
 
 
 class user_app_callback_class(app_callback_class):
@@ -61,13 +68,16 @@ class user_app_callback_class(app_callback_class):
         self.frame_w        = None
         self.frame_h        = None
         self.pending_frame  = None
+        self.window_created = False
 
 
 def _show_frame(user_data):
-    """GLib main loop'unda cagrilir — thread-safe"""
+    """GLib main loop'unda cagrilir — thread-safe cv2.imshow"""
     frame = user_data.pending_frame
     if frame is not None:
-        cv2.namedWindow("UAV Tracker", cv2.WINDOW_NORMAL)
+        if not user_data.window_created:
+            cv2.namedWindow("UAV Tracker", cv2.WINDOW_NORMAL)
+            user_data.window_created = True
         cv2.imshow("UAV Tracker", frame)
         cv2.waitKey(1)
         user_data.pending_frame = None
@@ -81,7 +91,7 @@ def app_callback(pad, info, user_data):
     if buffer is None:
         return Gst.PadProbeReturn.OK
 
-    # Frame boyutlarini al
+    # Frame boyutlarini al (ilk frame'de)
     if user_data.frame_w is None:
         caps = pad.get_current_caps()
         if caps:
@@ -129,7 +139,7 @@ def app_callback(pad, info, user_data):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
-    # Frame'i oku
+    # Frame'i buffer'dan oku
     success, map_info = buffer.map(Gst.MapFlags.READ)
     if success:
         try:
@@ -141,7 +151,7 @@ def app_callback(pad, info, user_data):
                 x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
                 cv2.rectangle(frame, (x1, y1), (x2, y2), GREEN, 2)
                 model_lbl = f"{lbl} {conf:.0%}"
-                cv2.putText(frame, model_lbl, (x1, max(0, y1 - 5)),
+                cv2.putText(frame, model_lbl, (x1, max(12, y1 - 5)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, GREEN, 1, cv2.LINE_AA)
 
             # 2) Lacivert kutular: ByteTrack takip sonuclari
@@ -158,8 +168,8 @@ def app_callback(pad, info, user_data):
                 label = (f"ID:{tid} KILITLENDI"
                          if locked else f"ID:{tid} {elapsed:.1f}s")
                 (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
-                cv2.rectangle(frame, (x1, max(0, y1 - th - 8)),
-                              (x1 + tw + 4, y1), color, -1)
+                cy1 = max(0, y1 - th - 8)
+                cv2.rectangle(frame, (x1, cy1), (x1 + tw + 4, y1), color, -1)
                 cv2.putText(frame, label, (x1 + 2, y1 - 4),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                             (255, 255, 255), 2, cv2.LINE_AA)
@@ -191,15 +201,6 @@ if __name__ == "__main__":
     os.environ["HAILO_ENV_FILE"] = str(env_file)
 
     user_data = user_app_callback_class()
-    app = GStreamerDetectionApp(app_callback, user_data)
-
-    # GStreamer'in kendi penceresini kapat, sadece bizim cv2 penceremiz acilsin
-    try:
-        display = app.pipeline.get_by_name("hailo_display")
-        if display:
-            display.set_property("video-sink", "fakesink")
-    except Exception:
-        pass
-
+    app = SingleWindowDetectionApp(app_callback, user_data)
     app.run()
     cv2.destroyAllWindows()
