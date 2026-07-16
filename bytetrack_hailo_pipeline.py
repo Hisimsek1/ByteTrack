@@ -76,6 +76,9 @@ class user_app_callback_class(app_callback_class):
         self.window_created  = False
         self.display_pending = False
         self.display_skip    = 3   # her 3 frame'de 1 goster
+        self.fps             = 0.0
+        self._fps_count      = 0
+        self._fps_t          = time.time()
 
 
 def _show_frame(user_data):
@@ -149,6 +152,14 @@ def app_callback(pad, info, user_data):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
+    # FPS hesapla
+    user_data._fps_count += 1
+    _now = time.time()
+    if _now - user_data._fps_t >= 0.5:
+        user_data.fps = user_data._fps_count / (_now - user_data._fps_t)
+        user_data._fps_count = 0
+        user_data._fps_t = _now
+
     # Frame'i buffer'dan oku (her display_skip frame'de bir)
     if user_data.get_count() % user_data.display_skip != 0:
         return Gst.PadProbeReturn.OK
@@ -193,8 +204,8 @@ def app_callback(pad, info, user_data):
                                    cv2.MARKER_CROSS, 24, 2)
 
             # Bilgi satiri
-            info_txt = (f"Tespit:{len(raw_dets)}  Takip:{len(tracks)}  "
-                        f"Frame:{user_data.get_count()}")
+            info_txt = (f"FPS:{user_data.fps:.1f}  Tespit:{len(raw_dets)}  "
+                        f"Takip:{len(tracks)}  Frame:{user_data.get_count()}")
             cv2.putText(frame, info_txt, (8, H - 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (200, 200, 200), 1, cv2.LINE_AA)
