@@ -4,14 +4,15 @@ UAV Lock Tracker
 YOLOv8s + ByteTrack ile hedef tespiti ve 4 saniyelik kilit sayaci.
 
 Kullanim:
-  python main.py --video video.mp4 --model model.pt
-  python main.py --video video.mp4 --model model.pt --skip 2   # her 2 frame'de 1 YOLO
-  python main.py --camera 0 --model model.pt
+  python main.py                          # varsayilan ayarlar
+  python main.py --skip 2                 # her 2 frame'de 1 YOLO (daha hizli)
+  python main.py --camera 0              # kamera ile
+  python main.py --imgsz 320             # daha kucuk goruntu = daha hizli
 
 Tuslar:
-  q  -> cikis
-  p  -> durdur / devam et
-  s  -> o anki kareyi kaydet (frame_XXXX.jpg)
+  Q  -> cikis
+  P  -> durdur / devam et
+  S  -> o anki kareyi kaydet
 """
 
 import sys
@@ -23,21 +24,26 @@ import argparse
 import numpy as np
 from types import SimpleNamespace
 
+import torch
+torch.set_num_threads(os.cpu_count() or 4)   # tum CPU cekirdeklerini kullan
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 from tracker.byte_tracker import BYTETracker
+from tracker.byte_tracker import STrack
 
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--video",  default="videos/video.mp4",    help="Video dosyasi yolu")
-    p.add_argument("--camera", type=int, default=None, help="Kamera indexi")
+    p.add_argument("--video",  default="videos/video.mp4",   help="Video dosyasi yolu")
+    p.add_argument("--camera", type=int, default=None,       help="Kamera indexi (video yerine)")
     p.add_argument("--model",  default="src/models/best.pt", help="YOLOv8s .pt model yolu")
-    p.add_argument("--conf",   type=float, default=None, help="Tespit güven esigi")
-    p.add_argument("--lock",   type=float, default=None, help="Kilit süresi (saniye)")
-    p.add_argument("--buffer", type=int,   default=None, help="ByteTrack track_buffer (frame)")
-    p.add_argument("--skip",   type=int,   default=1,    help="Her N frame'de bir YOLO calistir (varsayilan 1=hepsi)")
+    p.add_argument("--conf",   type=float, default=None,     help="Tespit guven esigi")
+    p.add_argument("--lock",   type=float, default=None,     help="Kilit suresi (saniye)")
+    p.add_argument("--buffer", type=int,   default=None,     help="ByteTrack track_buffer (frame)")
+    p.add_argument("--skip",   type=int,   default=2,        help="Her N frame'de bir YOLO (CPU icin 2 iyi baslangiç)")
+    p.add_argument("--imgsz",  type=int,   default=320,      help="YOLO giris boyutu (320=hizli, 640=hassas)")
     p.add_argument("--config", default="src/config/config.json", help="Config dosyasi")
-    p.add_argument("--save",   action="store_true", help="Cikis videosunu kaydet")
+    p.add_argument("--save",   action="store_true",          help="Cikis videosunu kaydet")
     return p.parse_args()
 
 
@@ -82,14 +88,24 @@ def main():
     track_buffer = args.buffer or cfg.get("tracker", {}).get("track_buffer",    60)
     match_thresh =              cfg.get("tracker", {}).get("match_thresh",      0.8)
     skip         = max(1, args.skip)
+    imgsz        = args.imgsz
 
+    # --- Model ---
     from ultralytics import YOLO
     if not os.path.exists(args.model):
         print(f"[HATA] Model bulunamadi: {args.model}")
         sys.exit(1)
-    model = YOLO(args.model)
-    print(f"[OK] Model yüklendi: {args.model}")
 
+    model = YOLO(args.model)
+    model.to("cpu")
+
+    # Ilk calistirmada model derlenir, sonraki frame'ler cok daha hizli olur
+    print("[...] Model isitiyor (ilk inference)...")
+    model(np.zeros((imgsz, imgsz, 3), dtype=np.uint8), imgsz=imgsz, verbose=False)
+    print(f"[OK] Model hazir: {args.model}")
+    print(f"     CPU cekirdek: {os.cpu_count()}  imgsz={imgsz}  skip={skip}  conf={conf_thresh}")
+
+    # --- ByteTracker ---
     tracker_args = SimpleNamespace(
         track_thresh=track_thresh,
         track_buffer=track_buffer,
@@ -98,6 +114,7 @@ def main():
     )
     tracker = BYTETracker(tracker_args, frame_rate=30)
 
+    # --- Kaynak ---
     if args.camera is not None:
         cap = cv2.VideoCapture(args.camera)
         src_label = f"Kamera {args.camera}"
@@ -111,23 +128,21 @@ def main():
         is_camera = False
 
     if not cap.isOpened():
-        print(f"[HATA] Açilamadi: {src_label}")
+        print(f"[HATA] Acilamadi: {src_label}")
         sys.exit(1)
 
     fps_src = cap.get(cv2.CAP_PROP_FPS) or 30.0
     W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    frame_ms = 1000.0 / fps_src          # videonun hedef ms/frame suresi
-
     print(f"[OK] {src_label}  |  {W}x{H} @ {fps_src:.1f} fps")
-    print(f"     conf={conf_thresh}  lock={lock_dur}s  buffer={track_buffer}  skip={skip}")
 
     writer = None
     if args.save:
-        out_path = "output_tracked.mp4"
-        writer = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps_src, (W, H))
-        print(f"[OK] Kayit: {out_path}")
+        writer = cv2.VideoWriter("output_tracked.mp4",
+                                 cv2.VideoWriter_fourcc(*"mp4v"), fps_src, (W, H))
+        print("[OK] Kayit: output_tracked.mp4")
 
+    # --- Durum degiskenleri ---
     lock_start     = {}
     lock_last_seen = {}
     online_targets = []
@@ -141,8 +156,6 @@ def main():
     t_video_start  = time.time()
     last_frame     = None
 
-    from tracker.byte_tracker import STrack
-
     while True:
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
@@ -150,10 +163,8 @@ def main():
         if frame_idx > 0 and cv2.getWindowProperty("UAV Lock Tracker", cv2.WND_PROP_VISIBLE) < 1:
             break
         if key == ord('p'):
-            if not paused:
-                pause_start = time.time()
-            else:
-                total_paused += time.time() - pause_start
+            pause_start = time.time() if not paused else pause_start
+            total_paused += (time.time() - pause_start) if paused else 0
             paused = not paused
         if key == ord('s') and last_frame is not None:
             fname = f"frame_{frame_idx:05d}.jpg"
@@ -166,12 +177,10 @@ def main():
             time.sleep(0.03)
             continue
 
+        # Video dosyasinda gercek zamanla eslestir (frame atla)
         if not is_camera:
-            # Duvar saatine göre hangi frame'de olmamız gerektiğini hesapla
             elapsed_real = time.time() - t_video_start - total_paused
             target_frame = int(elapsed_real * fps_src)
-
-            # Geride kaldıysak (YOLO yavaş) ileri atla
             if target_frame > frame_idx + 1:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
                 frame_idx = target_frame
@@ -183,9 +192,10 @@ def main():
         frame_idx += 1
         last_frame = frame.copy()
 
-        # YOLO sadece her `skip` frame'de bir
+        # YOLO: her `skip` frame'de bir calistir, arasini Kalman doldurur
         if frame_idx % skip == 0:
-            results = model(frame, conf=conf_thresh, iou=iou_thresh, verbose=False)[0]
+            results = model(frame, imgsz=imgsz, conf=conf_thresh,
+                            iou=iou_thresh, device="cpu", verbose=False)[0]
             if results.boxes is not None and len(results.boxes):
                 boxes  = results.boxes.xyxy.cpu().numpy()
                 scores = results.boxes.conf.cpu().numpy()
