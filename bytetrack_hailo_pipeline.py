@@ -27,11 +27,16 @@ import numpy as np
 from pathlib import Path
 from types import SimpleNamespace
 
+# RPi 5'te numpy/OpenCV'nin tum cekirdekleri kilitlemesini engelle
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+
 import gi
 gi.require_version('Gst', '1.0')
 from gi.repository import Gst, GLib
 import hailo
 import cv2
+cv2.setNumThreads(2)
 
 from hailo_apps.hailo_app_python.core.gstreamer.gstreamer_app import app_callback_class
 from hailo_apps.hailo_app_python.apps.detection_simple.detection_pipeline_simple import GStreamerDetectionApp
