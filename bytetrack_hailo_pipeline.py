@@ -71,14 +71,22 @@ class user_app_callback_class(app_callback_class):
         self.window_created = False
 
 
+DISPLAY_W = 1280
+DISPLAY_H = 1280
+
 def _show_frame(user_data):
     """GLib main loop'unda cagrilir — thread-safe cv2.imshow"""
     frame = user_data.pending_frame
     if frame is not None:
         if not user_data.window_created:
             cv2.namedWindow("UAV Tracker", cv2.WINDOW_NORMAL)
+            cv2.setWindowProperty("UAV Tracker", cv2.WND_PROP_FULLSCREEN,
+                                  cv2.WINDOW_FULLSCREEN)
             user_data.window_created = True
-        cv2.imshow("UAV Tracker", frame)
+        # 640x640 -> 1280x1280: daha iyi kalite icin upscale
+        big = cv2.resize(frame, (DISPLAY_W, DISPLAY_H),
+                         interpolation=cv2.INTER_LINEAR)
+        cv2.imshow("UAV Tracker", big)
         cv2.waitKey(1)
         user_data.pending_frame = None
     return False
