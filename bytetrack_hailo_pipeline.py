@@ -1,10 +1,11 @@
 """
-ByteTrack + Hailo GStreamer Pipeline
--------------------------------------
-- Yesil kutular: Hailo modelinin tespitleri (hailooverlay)
-- Lacivert kutular: ByteTrack takip sonuclari (ayri OpenCV penceresi)
+ByteTrack + Hailo GStreamer Pipeline — Tek Pencere
+----------------------------------------------------
+Tek OpenCV penceresinde:
+  - Yesil kutu  : Hailo modeli tespiti
+  - Lacivert kutu: ByteTrack takip sonucu (ID + kilit sayaci)
 
-Kullanim (venv aktif olmali):
+Kullanim:
   source /home/poyraz/Desktop/hailo-rpi5-examples/venv_hailo_rpi_examples/bin/activate
   cd /home/poyraz/Desktop/hailo-rpi5-examples
 
@@ -38,8 +39,9 @@ from hailo_apps.hailo_app_python.apps.detection_simple.detection_pipeline_simple
 sys.path.insert(0, '/home/poyraz/ByteTrack/src')
 from tracker.byte_tracker import BYTETracker
 
-NAVY   = (128, 0, 0)   # lacivert (BGR) — ByteTrack kutusu
-LOCKED = (0, 0, 255)   # kirmizi — kilitlendi
+GREEN  = (0, 255, 0)    # Hailo model kutusu
+NAVY   = (128, 0, 0)    # ByteTrack kutusu (lacivert, BGR)
+LOCKED = (0, 0, 255)    # Kilitlendi (kirmizi)
 
 
 class user_app_callback_class(app_callback_class):
@@ -58,17 +60,18 @@ class user_app_callback_class(app_callback_class):
         self.grace          = 2.0
         self.frame_w        = None
         self.frame_h        = None
-        self.pending_frame  = None   # ana thread'e aktarilacak frame
+        self.pending_frame  = None
 
 
 def _show_frame(user_data):
-    """GLib main loop'unda cagrilir — thread-safe cv2.imshow"""
+    """GLib main loop'unda cagrilir — thread-safe"""
     frame = user_data.pending_frame
     if frame is not None:
-        cv2.imshow("ByteTrack - Lacivert", frame)
+        cv2.namedWindow("UAV Tracker", cv2.WINDOW_NORMAL)
+        cv2.imshow("UAV Tracker", frame)
         cv2.waitKey(1)
         user_data.pending_frame = None
-    return False  # bir kez calistir, tekrarlama
+    return False
 
 
 def app_callback(pad, info, user_data):
@@ -78,7 +81,7 @@ def app_callback(pad, info, user_data):
     if buffer is None:
         return Gst.PadProbeReturn.OK
 
-    # Frame boyutlarini caps'ten al (ilk frame'de)
+    # Frame boyutlarini al
     if user_data.frame_w is None:
         caps = pad.get_current_caps()
         if caps:
@@ -89,22 +92,23 @@ def app_callback(pad, info, user_data):
     W = user_data.frame_w or 640
     H = user_data.frame_h or 640
 
-    # Hailo tespitlerini al (silmiyoruz — yeşil kutular kaliyor)
     roi        = hailo.get_roi_from_buffer(buffer)
     hailo_dets = roi.get_objects_typed(hailo.HAILO_DETECTION)
 
-    dets = []
+    # Hailo tespitlerini sakla
+    raw_dets = []
     for det in hailo_dets:
         bbox = det.get_bbox()
         conf = det.get_confidence()
+        lbl  = det.get_label()
         x1 = bbox.xmin() * W
         y1 = bbox.ymin() * H
         x2 = (bbox.xmin() + bbox.width())  * W
         y2 = (bbox.ymin() + bbox.height()) * H
-        dets.append([x1, y1, x2, y2, conf])
+        raw_dets.append((x1, y1, x2, y2, conf, lbl))
 
-    dets_np = (np.array(dets, dtype=np.float32)
-               if dets else np.empty((0, 5), dtype=np.float32))
+    dets_np = (np.array([[d[0], d[1], d[2], d[3], d[4]] for d in raw_dets], dtype=np.float32)
+               if raw_dets else np.empty((0, 5), dtype=np.float32))
 
     # ByteTrack guncelle
     tracks = user_data.tracker.update(dets_np)
@@ -125,14 +129,22 @@ def app_callback(pad, info, user_data):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
-    # Frame'i oku ve ByteTrack kutularini ciz
+    # Frame'i oku
     success, map_info = buffer.map(Gst.MapFlags.READ)
     if success:
         try:
             frame = np.frombuffer(map_info.data, dtype=np.uint8).reshape(H, W, 3).copy()
-            # Hailo RGB formatindan BGR'a cevir (OpenCV icin)
             frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
 
+            # 1) Yesil kutular: Hailo model tespitleri
+            for (x1, y1, x2, y2, conf, lbl) in raw_dets:
+                x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
+                cv2.rectangle(frame, (x1, y1), (x2, y2), GREEN, 2)
+                model_lbl = f"{lbl} {conf:.0%}"
+                cv2.putText(frame, model_lbl, (x1, max(0, y1 - 5)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, GREEN, 1, cv2.LINE_AA)
+
+            # 2) Lacivert kutular: ByteTrack takip sonuclari
             for t in tracks:
                 tid     = t.track_id
                 x1, y1, x2, y2 = map(int, t.tlbr)
@@ -157,13 +169,13 @@ def app_callback(pad, info, user_data):
                     cv2.drawMarker(frame, (cx, cy), LOCKED,
                                    cv2.MARKER_CROSS, 24, 2)
 
-            info_txt = (f"ByteTrack | Hedef:{len(tracks)} "
+            # Bilgi satiri
+            info_txt = (f"Tespit:{len(raw_dets)}  Takip:{len(tracks)}  "
                         f"Frame:{user_data.get_count()}")
             cv2.putText(frame, info_txt, (8, H - 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (200, 200, 200), 1, cv2.LINE_AA)
 
-            # Ana thread'e gonder (thread-safe)
             user_data.pending_frame = frame
             GLib.idle_add(_show_frame, user_data)
 
@@ -180,5 +192,14 @@ if __name__ == "__main__":
 
     user_data = user_app_callback_class()
     app = GStreamerDetectionApp(app_callback, user_data)
+
+    # GStreamer'in kendi penceresini kapat, sadece bizim cv2 penceremiz acilsin
+    try:
+        display = app.pipeline.get_by_name("hailo_display")
+        if display:
+            display.set_property("video-sink", "fakesink")
+    except Exception:
+        pass
+
     app.run()
     cv2.destroyAllWindows()
