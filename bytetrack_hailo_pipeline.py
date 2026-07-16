@@ -164,6 +164,8 @@ def app_callback(pad, info, user_data):
             cv2.putText(frame, info_text, (8, H - 10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
 
+            cv2.namedWindow("ByteTrack - Hailo", cv2.WINDOW_NORMAL)
+            cv2.setWindowProperty("ByteTrack - Hailo", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
             cv2.imshow("ByteTrack - Hailo", frame)
             cv2.waitKey(1)
 
