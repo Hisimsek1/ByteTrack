@@ -2,6 +2,7 @@
 ByteTrack + Hailo GStreamer Pipeline
 -------------------------------------
 hailo-rpi5-examples altyapisi uzerine ByteTrack entegrasyonu.
+ByteTrack sonuclari Hailo'nun kendi overlay'ine verilir — ayri pencere acilmaz.
 
 Kullanim (venv aktif olmali):
   source /home/poyraz/Desktop/hailo-rpi5-examples/venv_hailo_rpi_examples/bin/activate
@@ -23,7 +24,6 @@ Kullanim (venv aktif olmali):
 import os
 import sys
 import time
-import cv2
 import numpy as np
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,39 +36,26 @@ import hailo
 from hailo_apps.hailo_app_python.core.gstreamer.gstreamer_app import app_callback_class
 from hailo_apps.hailo_app_python.apps.detection_simple.detection_pipeline_simple import GStreamerDetectionApp
 
-# ByteTrack'i projenin src klasoründen import et
 sys.path.insert(0, '/home/poyraz/ByteTrack/src')
 from tracker.byte_tracker import BYTETracker
-
-
-NAVY   = (128, 0, 0)    # lacivert (BGR)
-LOCKED = (0, 0, 255)   # kilitli = kirmizi
-
-def id_color(tid):
-    return NAVY
 
 
 class user_app_callback_class(app_callback_class):
     def __init__(self):
         super().__init__()
-
         tracker_args = SimpleNamespace(
             track_thresh=0.4,
             track_buffer=60,
             match_thresh=0.8,
             mot20=False,
         )
-        self.tracker   = BYTETracker(tracker_args, frame_rate=30)
+        self.tracker        = BYTETracker(tracker_args, frame_rate=30)
         self.lock_start     = {}
         self.lock_last_seen = {}
         self.lock_dur       = 4.0
         self.grace          = 2.0
-
-        self.frame_w = None
-        self.frame_h = None
-        self.t_fps   = time.time()
-        self.cnt_fps = 0
-        self.fps_disp = 0.0
+        self.frame_w        = None
+        self.frame_h        = None
 
 
 def app_callback(pad, info, user_data):
@@ -78,7 +65,7 @@ def app_callback(pad, info, user_data):
     if buffer is None:
         return Gst.PadProbeReturn.OK
 
-    # Frame boyutlarini caps'ten al
+    # Frame boyutlarini caps'ten al (ilk frame'de)
     if user_data.frame_w is None:
         caps = pad.get_current_caps()
         if caps:
@@ -90,7 +77,7 @@ def app_callback(pad, info, user_data):
     H = user_data.frame_h or 640
 
     # Hailo tespitlerini al
-    roi  = hailo.get_roi_from_buffer(buffer)
+    roi        = hailo.get_roi_from_buffer(buffer)
     hailo_dets = roi.get_objects_typed(hailo.HAILO_DETECTION)
 
     dets = []
@@ -120,59 +107,40 @@ def app_callback(pad, info, user_data):
             user_data.lock_start[tid] = now
 
     for tid in list(user_data.lock_start):
-        if (tid not in current_ids and
-                now - user_data.lock_last_seen.get(tid, now) > user_data.grace):
+        if (tid not in current_ids
+                and now - user_data.lock_last_seen.get(tid, now) > user_data.grace):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
-    # Frame'i buffer'dan cek ve uzerine ciz (sadece READ - buffer kopyalanir)
-    success, map_info = buffer.map(Gst.MapFlags.READ)
-    if success:
-        try:
-            frame = np.frombuffer(map_info.data, dtype=np.uint8).reshape(H, W, 3).copy()
+    # Mevcut Hailo tespitlerini temizle
+    for det in hailo_dets:
+        roi.remove_object(det)
 
-            for t in tracks:
-                tid     = t.track_id
-                x1, y1, x2, y2 = map(int, t.tlbr)
-                elapsed = now - user_data.lock_start.get(tid, now)
-                locked  = elapsed >= user_data.lock_dur
-                color   = LOCKED if locked else id_color(tid)
-                thick   = 3 if locked else 2
+    # ByteTrack sonuclarini Hailo overlay'e ekle (ID label olarak)
+    for t in tracks:
+        x1, y1, x2, y2 = t.tlbr
+        elapsed = now - user_data.lock_start.get(t.track_id, now)
+        locked  = elapsed >= user_data.lock_dur
 
-                cv2.rectangle(frame, (x1, y1), (x2, y2), color, thick)
+        label = (f"ID:{t.track_id} KILITLENDI"
+                 if locked else f"ID:{t.track_id}")
 
-                label = (f"ID:{tid} KILITLENDI" if locked
-                         else f"ID:{tid} {elapsed:.1f}/{user_data.lock_dur:.0f}s")
-                (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
-                cv2.rectangle(frame, (x1, max(0, y1 - th - 8)), (x1 + tw + 4, y1), color, -1)
-                cv2.putText(frame, label, (x1 + 2, y1 - 4),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2, cv2.LINE_AA)
+        # Normalize koordinatlar (0-1)
+        xmin = max(0.0, x1 / W)
+        ymin = max(0.0, y1 / H)
+        w    = min(1.0 - xmin, (x2 - x1) / W)
+        h    = min(1.0 - ymin, (y2 - y1) / H)
 
-                if locked:
-                    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                    cv2.drawMarker(frame, (cx, cy), (0, 0, 255),
-                                   cv2.MARKER_CROSS, 24, 2)
+        new_bbox = hailo.HailoBBox(xmin, ymin, w, h)
+        new_det  = hailo.HailoDetection(new_bbox, label, float(t.score))
+        roi.add_object(new_det)
 
-            # FPS
-            user_data.cnt_fps += 1
-            if now - user_data.t_fps >= 0.5:
-                user_data.fps_disp = user_data.cnt_fps / (now - user_data.t_fps)
-                user_data.cnt_fps  = 0
-                user_data.t_fps    = now
-
-            info_text = (f"ByteTrack | FPS:{user_data.fps_disp:.1f} "
-                         f"Frame:{user_data.get_count()} "
-                         f"Hedef:{len(tracks)}")
-            cv2.putText(frame, info_text, (8, H - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
-
-            cv2.namedWindow("ByteTrack - Hailo", cv2.WINDOW_NORMAL)
-            cv2.setWindowProperty("ByteTrack - Hailo", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-            cv2.imshow("ByteTrack - Hailo", frame)
-            cv2.waitKey(1)
-
-        finally:
-            buffer.unmap(map_info)
+    # Terminal ciktisi (her 30 frame'de bir)
+    if user_data.get_count() % 30 == 0:
+        print(f"Frame:{user_data.get_count()}  Hedef:{len(tracks)}")
+        for t in tracks:
+            elapsed = now - user_data.lock_start.get(t.track_id, now)
+            print(f"  ID:{t.track_id}  sure:{elapsed:.1f}s  score:{t.score:.2f}")
 
     return Gst.PadProbeReturn.OK
 
@@ -185,4 +153,3 @@ if __name__ == "__main__":
     user_data = user_app_callback_class()
     app = GStreamerDetectionApp(app_callback, user_data)
     app.run()
-    cv2.destroyAllWindows()
