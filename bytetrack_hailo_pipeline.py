@@ -70,6 +70,7 @@ class user_app_callback_class(app_callback_class):
         self.pending_frame   = None
         self.window_created  = False
         self.display_pending = False
+        self.display_skip    = 3   # her 3 frame'de 1 goster
 
 
 def _show_frame(user_data):
@@ -143,7 +144,10 @@ def app_callback(pad, info, user_data):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
-    # Frame'i buffer'dan oku
+    # Frame'i buffer'dan oku (her display_skip frame'de bir)
+    if user_data.get_count() % user_data.display_skip != 0:
+        return Gst.PadProbeReturn.OK
+
     success, map_info = buffer.map(Gst.MapFlags.READ)
     if success:
         try:
