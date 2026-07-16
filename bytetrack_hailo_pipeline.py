@@ -41,9 +41,11 @@ sys.path.insert(0, '/home/poyraz/ByteTrack/src')
 from tracker.byte_tracker import BYTETracker
 
 
+NAVY   = (128, 0, 0)    # lacivert (BGR)
+LOCKED = (0, 0, 255)   # kilitli = kirmizi
+
 def id_color(tid):
-    np.random.seed(int(tid) * 31 + 7)
-    return tuple(int(c) for c in np.random.randint(60, 220, 3))
+    return NAVY
 
 
 class user_app_callback_class(app_callback_class):
@@ -123,8 +125,8 @@ def app_callback(pad, info, user_data):
             del user_data.lock_start[tid]
             user_data.lock_last_seen.pop(tid, None)
 
-    # Frame'i buffer'dan cek ve uzerine ciz
-    success, map_info = buffer.map(Gst.MapFlags.READ | Gst.MapFlags.WRITE)
+    # Frame'i buffer'dan cek ve uzerine ciz (sadece READ - buffer kopyalanir)
+    success, map_info = buffer.map(Gst.MapFlags.READ)
     if success:
         try:
             frame = np.frombuffer(map_info.data, dtype=np.uint8).reshape(H, W, 3).copy()
@@ -134,7 +136,7 @@ def app_callback(pad, info, user_data):
                 x1, y1, x2, y2 = map(int, t.tlbr)
                 elapsed = now - user_data.lock_start.get(tid, now)
                 locked  = elapsed >= user_data.lock_dur
-                color   = (0, 0, 255) if locked else id_color(tid)
+                color   = LOCKED if locked else id_color(tid)
                 thick   = 3 if locked else 2
 
                 cv2.rectangle(frame, (x1, y1), (x2, y2), color, thick)
