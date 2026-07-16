@@ -67,12 +67,10 @@ class user_app_callback_class(app_callback_class):
         self.grace          = 2.0
         self.frame_w        = None
         self.frame_h        = None
-        self.pending_frame  = None
-        self.window_created = False
+        self.pending_frame   = None
+        self.window_created  = False
+        self.display_pending = False
 
-
-DISPLAY_W = 1280
-DISPLAY_H = 1280
 
 def _show_frame(user_data):
     """GLib main loop'unda cagrilir — thread-safe cv2.imshow"""
@@ -83,12 +81,10 @@ def _show_frame(user_data):
             cv2.setWindowProperty("UAV Tracker", cv2.WND_PROP_FULLSCREEN,
                                   cv2.WINDOW_FULLSCREEN)
             user_data.window_created = True
-        # 640x640 -> 1280x1280: daha iyi kalite icin upscale
-        big = cv2.resize(frame, (DISPLAY_W, DISPLAY_H),
-                         interpolation=cv2.INTER_LINEAR)
-        cv2.imshow("UAV Tracker", big)
+        cv2.imshow("UAV Tracker", frame)
         cv2.waitKey(1)
         user_data.pending_frame = None
+        user_data.display_pending = False
     return False
 
 
@@ -194,8 +190,11 @@ def app_callback(pad, info, user_data):
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (200, 200, 200), 1, cv2.LINE_AA)
 
+            # Onceki frame henuz gosterilmediyse sadece guncelle, yeni kuyruk ekleme
             user_data.pending_frame = frame
-            GLib.idle_add(_show_frame, user_data)
+            if not user_data.display_pending:
+                user_data.display_pending = True
+                GLib.idle_add(_show_frame, user_data)
 
         finally:
             buffer.unmap(map_info)
